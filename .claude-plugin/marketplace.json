@@ -1,0 +1,17 @@
+{
+  "name": "medal-skills",
+  "owner": { "name": "Medal Social", "url": "https://github.com/Medal-Social" },
+  "metadata": {
+    "description": "Agent skills Medal Social uses on its own platform and shares with the community."
+  },
+  "plugins": [
+    {
+      "name": "medal-skills",
+      "source": "./",
+      "description": "Skills from Medal Social. First up: post-quantum-audit, a read-only, hop-by-hop audit of what an attacker could record today and decrypt later.",
+      "version": "0.1.0",
+      "category": "security",
+      "keywords": ["post-quantum", "pqc", "ml-kem", "security", "audit"]
+    }
+  ]
+}

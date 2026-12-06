@@ -1,0 +1,10 @@
+{
+  "name": "medal-skills",
+  "version": "0.1.0",
+  "description": "Agent skills Medal Social uses on its own platform and shares with the community.",
+  "author": { "name": "Medal Social", "url": "https://medalsocial.com" },
+  "homepage": "https://github.com/Medal-Social/skills",
+  "repository": "https://github.com/Medal-Social/skills",
+  "license": "Apache-2.0",
+  "keywords": ["skills", "security", "post-quantum", "pqc", "audit"]
+}
