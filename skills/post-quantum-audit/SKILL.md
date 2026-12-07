@@ -63,6 +63,7 @@ database -> backup file -> offsite storage        secrets store -> CI -> servers
 scripts/pq_probe.sh tls app.example.com                       # public HTTPS
 scripts/pq_probe.sh tls db.internal:5432 --starttls postgres  # run from inside the network
 scripts/pq_probe.sh ssh bastion.example.com                   # stops after key exchange, no login
+sudo scripts/pq_probe.sh wg                                   # on a WireGuard host: preshared key set/none per peer
 ```
 
 `hybrid ok X25519MLKEM768` means that hop is protected against later decryption. `cert-sig=` is the certificate's signature and will be classical: no public certificate authority issues post-quantum certificates yet, and that is expected. Per-hop commands for origins behind a CDN, tunnels, WireGuard and databases are in `references/hops.md`.
@@ -126,7 +127,7 @@ Give the user, in this order:
 
 ## Reference
 
-- `scripts/pq_probe.sh`: handshake probe for TLS (including STARTTLS databases and mail) and SSH.
+- `scripts/pq_probe.sh`: handshake probe for TLS (including STARTTLS databases and mail) and SSH, and a WireGuard preshared-key check.
 - `scripts/pq_scan.py`: source and config scanner.
 - `references/hops.md`: the hop checklist, with the command that verifies each hop.
 - `references/triage.md`: how to classify a scanner hit, and what is not a quantum problem.

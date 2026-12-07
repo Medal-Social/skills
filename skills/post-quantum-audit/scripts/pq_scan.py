@@ -23,7 +23,7 @@ import sys
 SKIP_DIRS = {
     ".git", "node_modules", "vendor", "third_party", "dist", "build", "out", ".next",
     ".turbo", ".venv", "venv", "__pycache__", "target", "coverage", ".cache", "Pods",
-    "DerivedData", ".gradle", ".terraform", "_generated",
+    "DerivedData", ".gradle", ".terraform", "_generated", ".wrangler", ".output", ".svelte-kit", ".nuxt",
 }
 SKIP_SUFFIXES = (
     ".lock", ".min.js", ".map", ".snap", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp",
@@ -34,6 +34,8 @@ SKIP_NAMES = {"pnpm-lock.yaml", "package-lock.json", "yarn.lock", "Cargo.lock", 
 DOC_SUFFIXES = (".md", ".mdx", ".rst", ".txt")
 TEST_HINT = re.compile(r"(^|/)(tests?|__tests__|e2e|spec|fixtures?|test-fixtures|testdata|mocks?)(/|$)|\.(test|spec)\.")
 MAX_BYTES = 1_500_000
+LONG_LINE = 2000        # longer lines are scanned in windows of this size
+WINDOW_OVERLAP = 400    # so a pattern split across a window edge is still seen
 COMMENT = re.compile(r"^\s*(//|#|\*|/\*|--|<!--|;)")
 REDACT = re.compile(r"[A-Za-z0-9+/_=-]{40,}")
 NEVER_PRINT = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|AGE-SECRET-KEY-")
@@ -75,8 +77,10 @@ RULES = [
      r"\bMD5\b|\bmd5\(|\bSHA-?1\b|\bsha1\b|HMAC-SHA1|\b3DES\b|\bDES-EDE|\bRC4\b|AES-(128|192|256)-ECB|\bECB\b"),
     ("weak-random-secret", "low", "Non-cryptographic randomness near a secret",
      "Not a quantum finding, but found by the same sweep.",
-     r"(Math\.random\(\)|random\.random\(\)|rand\.Intn|java\.util\.Random).*(token|secret|key|nonce|password|session)|"
-     r"(token|secret|key|nonce|password|session)\w*\s*[:=].*(Math\.random\(\)|random\.random\(\))"),
+     # Same statement only ([^;]{0,80}), so one Math.random() in a minified bundle
+     # does not pair with every "key" elsewhere on the line.
+     r"(Math\.random\(\)|random\.random\(\)|rand\.Intn|java\.util\.Random)[^;\n]{0,80}(?i:token|secret|key|nonce|password|session)|"
+     r"(?i:token|secret|key|nonce|password|session)\w*\s*[:=][^;\n]{0,80}(Math\.random\(\)|random\.random\(\))"),
     ("pq-present", "info", "Post-quantum algorithm already in use",
      "Good. Confirm it is hybrid and that the classical half is still there.",
      r"ML-?KEM|mlkem|ML-?DSA|mldsa|SLH-?DSA|X25519MLKEM768|SecP256r1MLKEM768|X-?Wing|sntrup761|age1pq[0-9a-z]+|Kyber|Dilithium"),
@@ -86,10 +90,42 @@ META = {i: (s, t, w) for i, s, t, w, _ in RULES}
 ORDER = {"high": 0, "medium": 1, "low": 2, "info": 3}
 
 
-def snippet(line):
+def snippet(line, at=0):
     if NEVER_PRINT.search(line):
         return "[key material - line not shown]"
+    if len(line) > 160:  # long or minified line: show the text around the match
+        start = max(0, at - 40)
+        return "..." + REDACT.sub("[redacted]", line[start:start + 160].strip())[:160] + "..."
     return REDACT.sub("[redacted]", line.strip())[:160]
+
+
+def windows(line):
+    """Yield (offset, text). Long lines are scanned in overlapping windows so a
+    minified bundle is still covered while every regex runs on bounded input."""
+    if len(line) <= LONG_LINE:
+        yield 0, line
+        return
+    step = LONG_LINE - WINDOW_OVERLAP
+    for off in range(0, len(line), step):
+        yield off, line[off:off + LONG_LINE]
+        if off + LONG_LINE >= len(line):
+            break
+
+
+def wireguard_peers_without_psk(lines):
+    """Line numbers of [Peer] sections that have no (uncommented) PresharedKey."""
+    if not any(l.strip() == "[Interface]" for l in lines):
+        return []
+    missing, peer_line, has_psk = [], None, False
+    for n, l in enumerate(lines + ["[End]"], 1):
+        t = l.strip()
+        if t.startswith("[") and t.endswith("]"):
+            if peer_line is not None and not has_psk:
+                missing.append(peer_line)
+            peer_line, has_psk = (n if t == "[Peer]" else None), False
+        elif peer_line is not None and re.match(r"PresharedKey\s*=\s*\S", t):
+            has_psk = True
+    return missing
 
 
 def scan_file(path, rel):
@@ -102,26 +138,44 @@ def scan_file(path, rel):
         return []
     if b"\x00" in raw[:4096]:
         return []
-    text = raw.decode("utf-8", errors="replace")
+    return scan_file_text(raw.decode("utf-8", errors="replace"), rel)
+
+
+def scan_file_text(text, rel):
     out = []
     lines = text.splitlines()
     for n, line in enumerate(lines, 1):
-        if len(line) > 2000:
-            continue
+        is_comment = bool(COMMENT.match(line))
         for rid, sev, _title, _why, rx in COMPILED:
-            if rx.search(line):
-                out.append({"rule": rid, "severity": sev, "path": rel, "line": n,
-                            "comment": bool(COMMENT.match(line)), "snippet": snippet(line)})
-    if "[Peer]" in text and "[Interface]" in text and "PresharedKey" not in text:
-        n = next(i for i, l in enumerate(lines, 1) if "[Peer]" in l)
-        out.append({"rule": "wireguard-no-psk", "severity": "high", "path": rel, "line": n,
-                    "comment": False, "snippet": "[Peer] section with no PresharedKey"})
+            for off, chunk in windows(line):
+                m = rx.search(chunk)
+                if m:  # one hit per rule per line, even on a long line
+                    out.append({"rule": rid, "severity": sev, "path": rel, "line": n,
+                                "comment": is_comment, "snippet": snippet(line, off + m.start())})
+                    break
+    if "[Peer]" in text:
+        for n in wireguard_peers_without_psk(lines):
+            out.append({"rule": "wireguard-no-psk", "severity": "high", "path": rel, "line": n,
+                        "comment": False, "snippet": "[Peer] section with no PresharedKey"})
     return out
+
+
+def is_other_worktree(path):
+    """A nested `git worktree` checkout (its .git is a file pointing at .../worktrees/...).
+    Scanning it would report the same code again, once per checkout. Submodules
+    (.git pointing at .../modules/...) are part of the project and are kept."""
+    try:
+        with open(os.path.join(path, ".git"), "r", encoding="utf-8", errors="replace") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return False
+    return head.startswith("gitdir:") and "/worktrees/" in head.replace(os.sep, "/")
 
 
 def walk(root, include_tests, include_docs):
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        dirnames[:] = sorted(d for d in dirnames
+                             if d not in SKIP_DIRS and not is_other_worktree(os.path.join(dirpath, d)))
         for name in sorted(filenames):
             if name in SKIP_NAMES or name.endswith(SKIP_SUFFIXES):
                 continue

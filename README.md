@@ -17,6 +17,7 @@ It changes nothing. It ships two small tools you can also run by hand:
 skills/post-quantum-audit/scripts/pq_probe.sh tls app.example.com
 skills/post-quantum-audit/scripts/pq_probe.sh tls db.internal:5432 --starttls postgres
 skills/post-quantum-audit/scripts/pq_probe.sh ssh server.example.com
+sudo skills/post-quantum-audit/scripts/pq_probe.sh wg      # on a WireGuard host: preshared key per peer
 
 # Inventory of quantum-vulnerable cryptography in a source tree (Python 3.9+, no dependencies)
 python3 skills/post-quantum-audit/scripts/pq_scan.py /path/to/repo
@@ -44,7 +45,9 @@ Read a skill and its scripts before you install it. That applies to ours too.
 ## Tests
 
 ```bash
-python3 tests/test_scan.py
+python3 tests/test_scan.py     # scanner, against tests/fixture
+python3 tests/test_probe.py    # probe, with stubbed openssl / wg (replays real Postgres handshakes)
+tests/live_postgres.sh         # optional: probes two throwaway local Postgres containers (needs docker, OpenSSL 3.5+)
 ```
 
 ## Contributing

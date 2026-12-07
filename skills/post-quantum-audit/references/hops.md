@@ -39,6 +39,8 @@ scripts/pq_probe.sh tls db.internal:3306 --starttls mysql
 scripts/pq_probe.sh tls cache.internal:6380
 ```
 
+PostgreSQL before 18 negotiates a single group set by `ssl_ecdh_curve` (default `prime256v1`), so it cannot do hybrid key exchange at all. PostgreSQL 18 added `ssl_groups`; with OpenSSL 3.5 underneath, a list that starts with `X25519MLKEM768` does. The probe reports the classical group by name (`prime256v1`, `X25519`), which tells you which case you are in.
+
 First check whether the hop is encrypted at all. `sslmode=disable`, a "do not require SSL" flag, or `ssl = off` on the server means the hop is plaintext; report it as **unencrypted**, which is a finding today regardless of quantum computers. Managed databases: probe the endpoint the same way.
 
 ## 6. Replication and site-to-site links
@@ -48,11 +50,15 @@ The link between two sites usually carries the whole database and crosses a netw
 WireGuard: the handshake is classical. The optional preshared key adds a symmetric layer that a quantum computer does not break.
 
 ```bash
-# Prints "set" or "none" per peer, never the key itself.
+# On the WireGuard host. Prints "set" or "none" per peer, never the key itself;
+# exits 1 if any peer has none. Defaults to every interface.
+sudo scripts/pq_probe.sh wg wg0
+
+# The same check without the script:
 sudo wg show wg0 preshared-keys | awk '{ print $1, ($2 == "(none)" ? "none" : "set") }'
 ```
 
-In a repository, look at the config templates: a `[Peer]` section with no `PresharedKey` line is the finding (`pq_scan.py` reports this as `wireguard-no-psk`). IPsec: check the configured key-exchange groups. TLS-based VPNs: probe as TLS.
+In a repository, look at the config templates: a `[Peer]` section with no `PresharedKey` line (a commented-out one counts as none) is the finding (`pq_scan.py` reports this as `wireguard-no-psk`). IPsec: check the configured key-exchange groups. TLS-based VPNs: probe as TLS.
 
 ## 7. Admin access (SSH)
 
